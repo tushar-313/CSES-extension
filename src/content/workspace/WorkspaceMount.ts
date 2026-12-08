@@ -35,17 +35,17 @@ export function mountSplitWorkspace(
   const container = document.createElement('div');
   container.className = 'cses-enh-workspace';
   container.style.cssText =
-    'display:flex;width:100%;height:calc(100vh - 54px);min-height:560px;gap:0;border:1px solid #262b36;border-radius:8px;overflow:hidden;';
+    'display:flex;width:100%;height:calc(100vh - 54px);min-height:560px;gap:0;border:1px solid var(--cses-border, #262b36);border-radius:8px;overflow:hidden;';
 
   const leftPane = document.createElement('div');
   leftPane.className = 'cses-enh-left-pane';
   let ratio = initialPreferences.workspace.splitRatio;
-  leftPane.style.cssText = `width:${ratio * 100}%;min-width:300px;overflow-y:auto;padding:12px 16px;`;
+  leftPane.style.cssText = `width:${ratio * 100}%;min-width:300px;overflow-y:auto;padding:14px 18px;`;
 
   const splitter = document.createElement('div');
   splitter.className = 'cses-enh-splitter';
   splitter.style.cssText =
-    'width:5px;cursor:col-resize;background:#d0d7de;flex-shrink:0;';
+    'width:6px;cursor:col-resize;background:var(--cses-border, #d0d7de);flex-shrink:0;transition:background 0.15s ease;';
 
   const rightPane = document.createElement('div');
   rightPane.className = 'cses-enh-right-pane';

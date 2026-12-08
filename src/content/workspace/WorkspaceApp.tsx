@@ -21,8 +21,10 @@ import {
   saveNote,
   saveSubmission,
 } from '../../shared/idb';
-import { savePreferences } from '../../shared/preferences';
-import { loadBookmarksMap, saveBookmark } from '../../shared/storage';
+import { PREFERENCES_STORAGE_KEY, sanitizePreferences, savePreferences } from '../../shared/preferences';
+import { CUSTOM_WALLPAPER_KEY, loadBookmarksMap, loadCustomWallpaper, saveBookmark } from '../../shared/storage';
+import { ThemeSceneLayer } from '../../shared/ThemeSceneLayer';
+import { getCsesDarkState, getThemeInlineStyle, hasVisualBackdrop, resolveTheme } from '../../shared/themes';
 import { BUILTIN_DEFAULT_TEMPLATES, resolveTemplateCursor } from '../../shared/templateUtils';
 import type {
   CodeDraft,
@@ -128,27 +130,37 @@ export function WorkspaceApp({
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
 
-  const [csesDark, setCsesDark] = useState<boolean>(() => {
-    try {
-      const el = document.getElementById('darkmode-enabled');
-      return el ? JSON.parse(el.textContent || 'false') : false;
-    } catch {
-      return false;
-    }
-  });
+  const [csesDark, setCsesDark] = useState<boolean>(getCsesDarkState);
+  const [customWallpaper, setCustomWallpaper] = useState<string | null>(null);
 
   useEffect(() => {
-    const onTheme = () => {
-      try {
-        const el = document.getElementById('darkmode-enabled');
-        setCsesDark(el ? JSON.parse(el.textContent || 'false') : false);
-      } catch {
-        setCsesDark(false);
-      }
-    };
+    loadCustomWallpaper().then(setCustomWallpaper);
+  }, []);
+
+  useEffect(() => {
+    const onTheme = () => setCsesDark(getCsesDarkState());
     document.addEventListener('theme-changed', onTheme);
     return () => document.removeEventListener('theme-changed', onTheme);
   }, []);
+
+  useEffect(() => {
+    const onStorageChange = (
+      changes: Record<string, chrome.storage.StorageChange>,
+      area: string,
+    ) => {
+      if (area === 'sync' && changes[PREFERENCES_STORAGE_KEY]) {
+        const next = sanitizePreferences(changes[PREFERENCES_STORAGE_KEY].newValue);
+        setPrefs(next);
+        onSplitRatioChange(next.workspace.splitRatio);
+      }
+      if (area === 'local' && changes[CUSTOM_WALLPAPER_KEY]) {
+        const val = changes[CUSTOM_WALLPAPER_KEY].newValue;
+        setCustomWallpaper(typeof val === 'string' && val.length > 0 ? val : null);
+      }
+    };
+    chrome.storage?.onChanged?.addListener(onStorageChange);
+    return () => chrome.storage?.onChanged?.removeListener(onStorageChange);
+  }, [onSplitRatioChange]);
 
   useEffect(() => {
     const onMouseMove = (e: MouseEvent) => {
@@ -374,34 +386,51 @@ export function WorkspaceApp({
     setTimeout(() => setNoteStatus(''), 1200);
   };
 
-  const isDark =
-    prefs.editor.theme === 'dark' || (prefs.editor.theme === 'sync' && csesDark) || true;
-  const effectiveDark = prefs.editor.theme === 'light' ? false : prefs.editor.theme === 'dark' ? true : csesDark;
+  const activeTheme = resolveTheme(prefs.editor.theme, csesDark);
+  const backdropActive = hasVisualBackdrop(activeTheme, customWallpaper);
+  const hasHostBgLayer = prefs.features.leetcodeUi;
+  const themeStyle = getThemeInlineStyle(activeTheme, prefs.editor.panelOpacity, customWallpaper);
 
-  const ui = effectiveDark
-    ? {
-        root: 'bg-[#0f1117] text-[#e6edf3]',
-        bar: 'border-[#262b36] bg-[#161922] text-[#e6edf3]',
-        input: 'border-[#262b36] bg-[#0f1117] text-[#e6edf3]',
-        btn: 'bg-[#21262d] text-[#e6edf3] hover:bg-[#30363d]',
-        iconBtn: 'text-[#8b949e] hover:bg-[#21262d] hover:text-white',
-        muted: 'text-[#8b949e]',
-        tabActive: 'bg-[#21262d] text-[#3fb950]',
-        modal: 'border-[#262b36] bg-[#161922] text-[#e6edf3]',
-      }
-    : {
-        root: 'bg-white text-[#1f2328]',
-        bar: 'border-[#d0d7de] bg-[#f6f8fa] text-[#1f2328]',
-        input: 'border-[#d0d7de] bg-white text-[#1f2328]',
-        btn: 'bg-[#eaeef2] text-[#1f2328] hover:bg-[#d8dee4]',
-        iconBtn: 'text-[#57606a] hover:bg-[#eaeef2] hover:text-[#1f2328]',
-        muted: 'text-[#57606a]',
-        tabActive: 'bg-[#eaeef2] text-[#1a7f37] font-semibold',
-        modal: 'border-[#d0d7de] bg-white text-[#1f2328]',
-      };
+  const ui = {
+    root: backdropActive
+      ? hasHostBgLayer
+        ? 'bg-transparent text-[var(--cses-text-primary)]'
+        : 'bg-[var(--cses-bg-page)] text-[var(--cses-text-primary)]'
+      : 'bg-[var(--cses-bg-page)] text-[var(--cses-text-primary)]',
+    cardShell: backdropActive
+      ? 'rounded-xl border border-[var(--cses-glow-border)] bg-[var(--cses-bg-surface-glass)] backdrop-blur-md shadow-xl overflow-hidden'
+      : 'overflow-hidden',
+    bar: backdropActive
+      ? 'border-[var(--cses-border)] bg-transparent text-[var(--cses-text-primary)]'
+      : 'border-[var(--cses-border)] bg-[var(--cses-bg-surface)] text-[var(--cses-text-primary)]',
+    editorArea: backdropActive
+      ? 'bg-transparent'
+      : '',
+    input: 'border-[var(--cses-border)] bg-[var(--cses-bg-page-glass)] text-[var(--cses-text-primary)]',
+    btn: 'bg-[var(--cses-bg-muted)] text-[var(--cses-text-primary)] hover:bg-[var(--cses-bg-hover)]',
+    iconBtn: 'text-[var(--cses-text-muted)] hover:bg-[var(--cses-bg-muted)] hover:text-[var(--cses-text-heading)]',
+    muted: 'text-[var(--cses-text-muted)]',
+    tabActive: 'bg-[var(--cses-bg-muted)] text-[var(--cses-success)] font-semibold',
+    modal: 'border-[var(--cses-border)] bg-[var(--cses-bg-surface)] text-[var(--cses-text-primary)]',
+  };
 
   return (
-    <div ref={rightPaneContainerRef} className={`flex h-full w-full flex-col overflow-hidden ${ui.root}`}>
+    <div
+      ref={rightPaneContainerRef}
+      style={{
+        ...themeStyle,
+        ...(!hasHostBgLayer && activeTheme.pageBgCss ? { background: activeTheme.pageBgCss } : {}),
+      }}
+      className={`relative flex h-full w-full flex-col overflow-hidden ${backdropActive ? 'gap-2.5' : ''} ${ui.root}`}
+    >
+      {!hasHostBgLayer && (
+        <ThemeSceneLayer
+          scene={activeTheme.scene}
+          animations={prefs.editor.themeAnimations}
+          customWallpaper={customWallpaper}
+        />
+      )}
+      <div className={`relative z-10 flex min-h-0 flex-1 flex-col ${ui.cardShell}`}>
       {prefs.workspace.showToolbar && (
         <div className={`flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 text-xs ${ui.bar}`}>
           <div className="flex items-center gap-1.5">
@@ -472,7 +501,7 @@ export function WorkspaceApp({
               type="button"
               title="Reset to template"
               onClick={() => setConfirmResetOpen(true)}
-              className={`rounded p-1.5 ${ui.iconBtn} hover:text-[#f85149]`}
+              className={`rounded p-1.5 ${ui.iconBtn} hover:text-[var(--cses-danger)]`}
             >
               <RotateCcw className="h-3.5 w-3.5" />
             </button>
@@ -489,7 +518,7 @@ export function WorkspaceApp({
               }}
               className={`inline-flex items-center gap-1 rounded border px-2 py-1 font-mono text-[11px] ${
                 timerRunning
-                  ? 'border-[#1f6feb55] bg-[#1f6feb22] text-[#0969da]'
+                  ? 'border-[var(--cses-accent)] bg-[var(--cses-bg-muted)] text-[var(--cses-link-hover)]'
                   : `${ui.input} ${ui.muted}`
               }`}
             >
@@ -502,7 +531,7 @@ export function WorkspaceApp({
                 title="Bookmark problem"
                 onClick={handleToggleBookmark}
                 className={`rounded p-1.5 ${
-                  bookmarked ? 'text-[#d29922]' : ui.iconBtn
+                  bookmarked ? 'text-[var(--cses-warning)]' : ui.iconBtn
                 }`}
               >
                 <Bookmark className="h-3.5 w-3.5" fill={bookmarked ? 'currentColor' : 'none'} />
@@ -537,14 +566,14 @@ export function WorkspaceApp({
               title="Run against sample/custom input (Wandbox)"
               className={`inline-flex items-center gap-1 rounded px-2.5 py-1 font-medium disabled:opacity-50 ${ui.btn}`}
             >
-              <Play className="h-3.5 w-3.5 text-[#0969da]" />
+              <Play className="h-3.5 w-3.5 text-[var(--cses-link-hover)]" />
               {running ? 'Running...' : 'Run'}
             </button>
             <button
               type="button"
               disabled={submitting}
               onClick={executeSubmit}
-              className="inline-flex items-center gap-1.5 rounded bg-[#238636] px-3 py-1 font-medium text-white hover:bg-[#2ea043] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded bg-[var(--cses-accent)] px-3 py-1 font-medium text-[var(--cses-accent-text)] hover:opacity-90 disabled:opacity-50"
             >
               <Send className="h-3.5 w-3.5" />
               {submitting ? 'Submitting...' : 'Submit'}
@@ -553,14 +582,15 @@ export function WorkspaceApp({
         </div>
       )}
 
-      <div className="min-h-0 flex-1">
-        {loadedDraft.ready && isDark !== undefined ? (
+      <div className={`relative z-10 min-h-0 flex-1 ${ui.editorArea}`}>
+        {loadedDraft.ready ? (
           <CodeMirrorPane
             ref={editorRef}
             initialCode={loadedDraft.code}
             initialCursorOffset={loadedDraft.cursorOffset}
             language={selectedLang}
-            isDark={effectiveDark}
+            theme={activeTheme}
+            hasBackdrop={backdropActive}
             editorSettings={prefs.editor}
             shortcuts={prefs.shortcuts}
             shadowRoot={shadowRoot}
@@ -571,13 +601,14 @@ export function WorkspaceApp({
             onOpenSettings={() => setSettingsOpen(true)}
           />
         ) : (
-          <div className="p-4 text-xs text-[#8b949e]">Loading editor...</div>
+          <div className={`p-4 text-xs ${ui.muted}`}>Loading editor...</div>
         )}
+      </div>
       </div>
 
       {drawerOpen && (
         <div
-          className={`flex shrink-0 flex-col border-t text-xs ${ui.bar}`}
+          className={`relative z-10 flex shrink-0 flex-col text-xs ${backdropActive ? ui.cardShell : `border-t ${ui.bar}`}`}
           style={{ height: `${drawerHeight}px` }}
         >
           <div
@@ -588,11 +619,9 @@ export function WorkspaceApp({
               draggingDrawerRef.current = true;
               document.body.style.userSelect = 'none';
             }}
-            className={`h-1.5 w-full shrink-0 cursor-row-resize transition ${
-              effectiveDark ? 'hover:bg-[#30363d]' : 'hover:bg-[#d0d7de]'
-            }`}
+            className="h-1.5 w-full shrink-0 cursor-row-resize transition hover:bg-[var(--cses-border-subtle)]"
           />
-          <div className={`flex shrink-0 items-center justify-between border-b px-3 py-1.5 ${effectiveDark ? 'border-[#262b36]' : 'border-[#d0d7de]'}`}>
+          <div className="flex shrink-0 items-center justify-between border-b border-[var(--cses-border)] px-3 py-1.5">
             <div className="flex gap-2">
               {(['run', 'verdict', 'notes', 'drafts'] as const).map((t) => (
                 <button
@@ -641,17 +670,17 @@ export function WorkspaceApp({
                   {allRan && !running && (
                     <div className="flex flex-wrap items-center gap-2">
                       {anyError ? (
-                        <span className="rounded-md bg-[#cf222e]/15 px-2.5 py-1 text-xs font-semibold text-[#f85149]">
+                        <span className="rounded-md bg-[var(--cses-danger-bg)] px-2.5 py-1 text-xs font-semibold text-[var(--cses-danger)]">
                           {testCases.some((c) => c.result?.compilerError)
                             ? 'Compile Error'
                             : 'Runtime Error'}
                         </span>
                       ) : anyWrong ? (
-                        <span className="rounded-md bg-[#cf222e]/15 px-2.5 py-1 text-xs font-semibold text-[#f85149]">
+                        <span className="rounded-md bg-[var(--cses-danger-bg)] px-2.5 py-1 text-xs font-semibold text-[var(--cses-danger)]">
                           Wrong Answer
                         </span>
                       ) : (
-                        <span className="rounded-md bg-[#238636]/20 px-2.5 py-1 text-xs font-semibold text-[#3fb950]">
+                        <span className="rounded-md bg-[var(--cses-success-bg)] px-2.5 py-1 text-xs font-semibold text-[var(--cses-success)]">
                           Accepted
                         </span>
                       )}
@@ -662,7 +691,7 @@ export function WorkspaceApp({
                   )}
 
                   {running && (
-                    <div className="rounded-md border border-[#1f6feb]/30 bg-[#1f6feb]/10 px-3 py-2 text-xs text-[#58a6ff]">
+                    <div className="rounded-md border border-[var(--cses-border-subtle)] bg-[var(--cses-bg-muted)] px-3 py-2 text-xs text-[var(--cses-link-hover)]">
                       Running {testCases.length} test case{testCases.length > 1 ? 's' : ''}...
                     </div>
                   )}
@@ -695,7 +724,7 @@ export function WorkspaceApp({
                             {r && (
                               <span
                                 className={`h-1.5 w-1.5 rounded-full ${
-                                  casePass ? 'bg-[#3fb950]' : 'bg-[#f85149]'
+                                  casePass ? 'bg-[var(--cses-success)]' : 'bg-[var(--cses-danger)]'
                                 }`}
                               />
                             )}
@@ -778,7 +807,7 @@ export function WorkspaceApp({
                         <div className={`mb-1 text-[11px] font-medium ${ui.muted}`}>Output</div>
                         <pre
                           className={`m-0 max-h-28 min-h-[42px] overflow-auto rounded-md border p-2 font-mono text-[12px] leading-relaxed ${ui.input} ${
-                            res?.error || res?.compilerError || res?.stderr ? 'text-[#f85149]' : ''
+                            res?.error || res?.compilerError || res?.stderr ? 'text-[var(--cses-danger)]' : ''
                           }`}
                         >
                           {running
@@ -799,16 +828,16 @@ export function WorkspaceApp({
 
             {drawerTab === 'verdict' && (
               <div>
-                {submitting && <div className="text-[#d29922]">Submitting to CSES...</div>}
+                {submitting && <div className="text-[var(--cses-warning)]">Submitting to CSES...</div>}
                 {!submitting && submitOutcome && (
                   <div className="space-y-1.5">
                     <div
                       className={
                         submitOutcome.verdict === 'ACCEPTED'
-                          ? 'font-semibold text-[#1a7f37]'
+                          ? 'font-semibold text-[var(--cses-success)]'
                           : submitOutcome.ok
-                            ? 'font-semibold text-[#d29922]'
-                            : 'text-[#cf222e]'
+                            ? 'font-semibold text-[var(--cses-warning)]'
+                            : 'text-[var(--cses-danger)]'
                       }
                     >
                       {submitOutcome.message}
@@ -817,7 +846,7 @@ export function WorkspaceApp({
                       {submitOutcome.resultUrl && (
                         <a
                           href={submitOutcome.resultUrl}
-                          className="inline-block text-[#0969da] underline"
+                          className="inline-block text-[var(--cses-link-hover)] underline"
                         >
                           Open CSES Result Page
                         </a>
@@ -825,13 +854,13 @@ export function WorkspaceApp({
                       {!submitOutcome.ok && (
                         <a
                           href={submitOutcome.fallbackUrl}
-                          className="inline-block text-[#0969da] underline"
+                          className="inline-block text-[var(--cses-link-hover)] underline"
                         >
                           Open Native CSES Submit Page
                         </a>
                       )}
                       {submitOutcome.sessionExpired && (
-                        <a href="/login" className="inline-block text-[#0969da] underline">
+                        <a href="/login" className="inline-block text-[var(--cses-link-hover)] underline">
                           Go to CSES Login
                         </a>
                       )}
@@ -853,7 +882,7 @@ export function WorkspaceApp({
                   onChange={(e) => handleSaveNote(e.target.value)}
                   className={`w-full rounded border p-2 text-xs outline-none ${ui.input}`}
                 />
-                {noteStatus && <span className="text-[11px] text-[#3fb950]">{noteStatus}</span>}
+                {noteStatus && <span className="text-[11px] text-[var(--cses-success)]">{noteStatus}</span>}
               </div>
             )}
 
@@ -888,7 +917,7 @@ export function WorkspaceApp({
       )}
 
       {prefs.workspace.showStatusBar && (
-        <div className={`flex items-center justify-between border-t px-3 py-1 text-[11px] ${ui.bar} ${ui.muted}`}>
+        <div className={`relative z-10 flex items-center justify-between px-3 py-1 text-[11px] ${backdropActive ? 'rounded-xl border border-[var(--cses-glow-border)] bg-[var(--cses-bg-surface-glass)] backdrop-blur-md' : `border-t ${ui.bar}`} ${ui.muted}`}>
           <div className="flex items-center gap-3">
             <span>Problem #{problemId}</span>
             <span>{saveStatus}</span>
@@ -958,7 +987,7 @@ export function WorkspaceApp({
               <button
                 type="button"
                 onClick={executeSubmit}
-                className="rounded bg-[#238636] px-3 py-1.5 font-medium text-white"
+                className="rounded bg-[var(--cses-accent)] px-3 py-1.5 font-medium text-[var(--cses-accent-text)]"
               >
                 Confirm Submit
               </button>
@@ -986,7 +1015,7 @@ export function WorkspaceApp({
               <button
                 type="button"
                 onClick={handleResetToTemplate}
-                className="rounded bg-[#da3633] px-3 py-1.5 font-medium text-white"
+                className="rounded bg-[var(--cses-danger)] px-3 py-1.5 font-medium text-white"
               >
                 Reset
               </button>
@@ -998,10 +1027,12 @@ export function WorkspaceApp({
       <EditorSettingsModal
         isOpen={settingsOpen}
         preferences={prefs}
+        customWallpaper={customWallpaper}
         availableLanguages={languages.map((l) => l.value)}
         currentLanguage={selectedLang}
         onClose={() => setSettingsOpen(false)}
         onUpdatePreferences={handleUpdatePreferences}
+        onWallpaperChange={setCustomWallpaper}
       />
     </div>
   );

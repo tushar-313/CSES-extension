@@ -11,6 +11,7 @@ export const PROGRESS_KEY = 'progress_v1';
 export const BOOKMARKS_KEY = 'bookmarks_v1';
 export const AUTH_STATE_KEY = 'auth_state_v1';
 export const PROFILE_STATS_KEY = 'profile_stats_v1';
+export const CUSTOM_WALLPAPER_KEY = 'custom_wallpaper_v1';
 
 export async function loadCatalog(): Promise<ProblemCatalog | null> {
   if (typeof chrome === 'undefined' || !chrome.storage?.local) return null;
@@ -83,4 +84,20 @@ export async function loadProfileStats(): Promise<CsesProfileStats | null> {
 export async function saveProfileStats(stats: CsesProfileStats): Promise<void> {
   if (typeof chrome === 'undefined' || !chrome.storage?.local) return;
   await chrome.storage.local.set({ [PROFILE_STATS_KEY]: stats });
+}
+
+export async function loadCustomWallpaper(): Promise<string | null> {
+  if (typeof chrome === 'undefined' || !chrome.storage?.local) return null;
+  const res = await chrome.storage.local.get(CUSTOM_WALLPAPER_KEY);
+  const val = res[CUSTOM_WALLPAPER_KEY];
+  return typeof val === 'string' && val.length > 0 ? val : null;
+}
+
+export async function saveCustomWallpaper(dataUrl: string | null): Promise<void> {
+  if (typeof chrome === 'undefined' || !chrome.storage?.local) return;
+  if (!dataUrl) {
+    await chrome.storage.local.remove(CUSTOM_WALLPAPER_KEY);
+  } else {
+    await chrome.storage.local.set({ [CUSTOM_WALLPAPER_KEY]: dataUrl });
+  }
 }

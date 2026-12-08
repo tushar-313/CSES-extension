@@ -4,11 +4,30 @@
 
 :root {
   color-scheme: dark;
+  --cses-bg-page: #0f1117;
+  --cses-bg-surface: #161922;
+  --cses-bg-muted: #21262d;
+  --cses-bg-hover: #1c212b;
+  --cses-border: #262b36;
+  --cses-border-subtle: #30363d;
+  --cses-text-primary: #e6edf3;
+  --cses-text-heading: #f0f6fc;
+  --cses-text-muted: #8b949e;
+  --cses-accent: #238636;
+  --cses-accent-text: #ffffff;
+  --cses-link-hover: #58a6ff;
+  --cses-success: #3fb950;
+  --cses-success-bg: rgba(35, 134, 54, 0.2);
+  --cses-warning: #d29922;
+  --cses-warning-bg: rgba(210, 153, 34, 0.14);
+  --cses-danger: #f85149;
+  --cses-danger-bg: rgba(207, 34, 46, 0.15);
+  --cses-code-text: #79c0ff;
 }
 
 body {
-  background-color: #0f1117;
-  color: #e6edf3;
+  background-color: var(--cses-bg-page);
+  color: var(--cses-text-primary);
   font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   margin: 0;
 }

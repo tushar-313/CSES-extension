@@ -53,7 +53,7 @@ export function injectSampleCopyButtons(): () => void {
         btn.className = COPY_BTN_CLASS;
         btn.textContent = 'Copy';
         btn.style.cssText =
-          'float:right;margin:2px 0 4px 8px;padding:2px 8px;font-size:11px;border-radius:4px;border:1px solid #30363d;background:#21262d;color:#e6edf3;cursor:pointer;';
+          'float:right;margin:2px 0 4px 8px;padding:2px 8px;font-size:11px;border-radius:4px;border:1px solid var(--cses-border-subtle, #30363d);background:var(--cses-bg-muted, #21262d);color:var(--cses-text-primary, #e6edf3);cursor:pointer;';
         btn.addEventListener('click', async () => {
           const text = pre.textContent ?? '';
           try {

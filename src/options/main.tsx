@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useState, type ChangeEvent } from 'react';
+import { StrictMode, useState, type ChangeEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../styles/extension.css';
 import {
@@ -13,9 +13,12 @@ import {
   saveSubmission,
   saveTemplate,
 } from '../shared/idb';
-import { DEFAULT_PREFERENCES, loadPreferences, savePreferences } from '../shared/preferences';
+import { savePreferences } from '../shared/preferences';
 import { loadBookmarksMap, saveBookmark } from '../shared/storage';
-import type { FeatureToggles, Preferences } from '../shared/types';
+import { ThemeSceneLayer } from '../shared/ThemeSceneLayer';
+import { THEME_PRESETS, hasVisualBackdrop } from '../shared/themes';
+import { useExtensionTheme } from '../shared/useExtensionTheme';
+import type { FeatureToggles, Preferences, ThemeId } from '../shared/types';
 
 const FEATURE_LABELS: Array<{ key: keyof FeatureToggles; label: string; desc: string }> = [
   { key: 'leetcodeUi', label: 'LeetCode-Style UI', desc: 'Modern dark IDE surfaces, badges, Prev/Next navigation, and problem cards.' },
@@ -35,12 +38,21 @@ const FEATURE_LABELS: Array<{ key: keyof FeatureToggles; label: string; desc: st
 ];
 
 function OptionsApp() {
-  const [prefs, setPrefs] = useState<Preferences>(DEFAULT_PREFERENCES);
+  const { prefs, setPrefs, theme, customWallpaper } = useExtensionTheme();
   const [status, setStatus] = useState('');
+  const backdropActive = hasVisualBackdrop(theme, customWallpaper);
+  const cardCls = backdropActive
+    ? 'border-[var(--cses-border)] bg-[var(--cses-bg-surface-glass)] backdrop-blur-md'
+    : 'border-[var(--cses-border)] bg-[var(--cses-bg-surface)]';
 
-  useEffect(() => {
-    loadPreferences().then(setPrefs);
-  }, []);
+  const selectTheme = async (theme: ThemeId) => {
+    const next: Preferences = {
+      ...prefs,
+      editor: { ...prefs.editor, theme },
+    };
+    setPrefs(await savePreferences(next));
+    setStatus('Theme updated');
+  };
 
   const toggleFeature = async (key: keyof FeatureToggles) => {
     const next: Preferences = {
@@ -123,29 +135,84 @@ function OptionsApp() {
   };
 
   return (
-    <div className="mx-auto max-w-3xl p-8 text-sm">
-      <div className="mb-6 flex items-center justify-between border-b border-[#262b36] pb-4">
+    <div className="relative min-h-screen">
+      <ThemeSceneLayer
+        scene={theme.scene}
+        animations={prefs.editor.themeAnimations}
+        customWallpaper={customWallpaper}
+        className="!fixed"
+      />
+    <div className="relative z-10 mx-auto max-w-3xl p-8 text-sm text-[var(--cses-text-primary)]">
+      <div className="mb-6 flex items-center justify-between border-b border-[var(--cses-border)] pb-4">
         <div>
-          <h1 className="text-xl font-semibold text-white">CSES Enhanced — Settings</h1>
-          <p className="text-xs text-[#8b949e]">
+          <h1 className="text-xl font-semibold text-[var(--cses-text-heading)]">CSES Enhanced — Settings</h1>
+          <p className="text-xs text-[var(--cses-text-muted)]">
             Toggle individual enhancements. Disabled features do not inject UI onto cses.fi.
           </p>
         </div>
-        {status && <span className="text-xs text-[#3fb950]">{status}</span>}
+        {status && <span className="text-xs text-[var(--cses-success)]">{status}</span>}
       </div>
 
+      <section className={`mb-8 rounded-lg border p-4 ${cardCls}`}>
+        <div className="mb-3 flex items-center justify-between">
+          <div>
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--cses-text-muted)]">
+              Theme Studio
+            </h2>
+            <p className="mt-0.5 text-xs text-[var(--cses-text-muted)]">
+              Applies live across CSES pages, editor, popup, and analytics.
+            </p>
+          </div>
+          <select
+            value={prefs.editor.theme}
+            onChange={(e) => selectTheme(e.target.value as ThemeId)}
+            className="rounded border border-[var(--cses-border)] bg-[var(--cses-bg-page)] px-3 py-1.5 text-xs text-[var(--cses-text-primary)]"
+          >
+            <option value="sync">Sync with CSES</option>
+            {THEME_PRESETS.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {THEME_PRESETS.map((t) => {
+            const active = prefs.editor.theme === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => selectTheme(t.id)}
+                className={`flex items-center justify-between rounded border px-2.5 py-2 text-left text-xs transition ${
+                  active
+                    ? 'border-[var(--cses-accent)] bg-[var(--cses-bg-muted)] font-semibold'
+                    : 'border-[var(--cses-border)] bg-[var(--cses-bg-page)] hover:bg-[var(--cses-bg-hover)]'
+                }`}
+              >
+                <span className="truncate">{t.name}</span>
+                <span
+                  className="ml-1.5 h-3 w-3 shrink-0 rounded-full border border-black/20"
+                  style={{ backgroundColor: t.colors.accent }}
+                />
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
       <section className="mb-8 space-y-2">
-        <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-[#8b949e]">
+        <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-[var(--cses-text-muted)]">
           Feature Toggles
         </h2>
         {FEATURE_LABELS.map(({ key, label, desc }) => (
           <label
             key={key}
-            className="flex cursor-pointer items-center justify-between rounded-lg border border-[#262b36] bg-[#161922] px-4 py-3"
+            className={`flex cursor-pointer items-center justify-between rounded-lg border px-4 py-3 ${cardCls}`}
           >
             <div>
-              <div className="font-medium text-[#e6edf3]">{label}</div>
-              <div className="text-xs text-[#8b949e]">{desc}</div>
+              <div className="font-medium text-[var(--cses-text-heading)]">{label}</div>
+              <div className="text-xs text-[var(--cses-text-muted)]">{desc}</div>
             </div>
             <input
               type="checkbox"
@@ -156,31 +223,32 @@ function OptionsApp() {
         ))}
       </section>
 
-      <section className="rounded-lg border border-[#262b36] bg-[#161922] p-4">
-        <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-[#8b949e]">
+      <section className={`rounded-lg border p-4 ${cardCls}`}>
+        <h2 className="mb-3 text-xs font-semibold uppercase tracking-wider text-[var(--cses-text-muted)]">
           Data Backup & Reset
         </h2>
         <div className="flex flex-wrap items-center gap-3 text-xs">
           <button
             type="button"
             onClick={handleExportBackup}
-            className="rounded bg-[#238636] px-3 py-2 font-medium text-white hover:bg-[#2ea043]"
+            className="rounded bg-[var(--cses-accent)] px-3 py-2 font-medium text-[var(--cses-accent-text)] hover:opacity-90"
           >
             Export JSON Backup
           </button>
-          <label className="cursor-pointer rounded bg-[#21262d] px-3 py-2 font-medium hover:bg-[#30363d]">
+          <label className="cursor-pointer rounded bg-[var(--cses-bg-muted)] px-3 py-2 font-medium hover:bg-[var(--cses-bg-hover)]">
             Import JSON Backup
             <input type="file" accept="application/json" onChange={handleImportBackup} className="hidden" />
           </label>
           <button
             type="button"
             onClick={handleClearAll}
-            className="rounded bg-[#da3633] px-3 py-2 font-medium text-white hover:bg-[#f85149]"
+            className="rounded bg-[var(--cses-danger)] px-3 py-2 font-medium text-white hover:opacity-90"
           >
             Clear Local Data
           </button>
         </div>
       </section>
+    </div>
     </div>
   );
 }

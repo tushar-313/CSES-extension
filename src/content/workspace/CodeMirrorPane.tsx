@@ -2,14 +2,16 @@ import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import { Compartment, EditorSelection, EditorState, type Extension } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentMore, redo, undo } from '@codemirror/commands';
-import { bracketMatching, indentOnInput, indentUnit } from '@codemirror/language';
+import { HighlightStyle, bracketMatching, indentOnInput, indentUnit, syntaxHighlighting } from '@codemirror/language';
 import { openSearchPanel, searchKeymap } from '@codemirror/search';
 import { oneDark } from '@codemirror/theme-one-dark';
+import { tags } from '@lezer/highlight';
 import { cpp } from '@codemirror/lang-cpp';
 import { python } from '@codemirror/lang-python';
 import { java } from '@codemirror/lang-java';
 import { javascript } from '@codemirror/lang-javascript';
 import { rust } from '@codemirror/lang-rust';
+import type { ThemeDefinition } from '../../shared/themes';
 import type { EditorSettings, ShortcutSettings } from '../../shared/types';
 
 export interface CodeMirrorHandle {
@@ -26,7 +28,8 @@ interface CodeMirrorPaneProps {
   initialCode: string;
   initialCursorOffset?: number;
   language: string;
-  isDark: boolean;
+  theme: ThemeDefinition;
+  hasBackdrop: boolean;
   editorSettings: EditorSettings;
   shortcuts: ShortcutSettings;
   shadowRoot: ShadowRoot;
@@ -35,6 +38,86 @@ interface CodeMirrorPaneProps {
   onSubmitShortcut: () => void;
   onToggleFullscreen: () => void;
   onOpenSettings: () => void;
+}
+
+function buildCodeMirrorTheme(theme: ThemeDefinition, hasBackdrop: boolean): Extension {
+  const glassOverlay = hasBackdrop
+    ? EditorView.theme(
+        {
+          '&': { backgroundColor: 'transparent !important' },
+          '.cm-gutters': {
+            backgroundColor: theme.isDark
+              ? 'rgba(0, 0, 0, 0.22) !important'
+              : 'rgba(255, 255, 255, 0.25) !important',
+            borderRight: `1px solid ${theme.colors.border}`,
+          },
+        },
+        { dark: theme.isDark },
+      )
+    : [];
+
+  if (theme.id === 'dark') {
+    return [oneDark, glassOverlay];
+  }
+  const s = theme.syntax;
+  const editorTheme = EditorView.theme(
+    {
+      '&': {
+        backgroundColor: hasBackdrop ? 'transparent' : s.bg,
+        color: theme.colors.textPrimary,
+      },
+      '.cm-content': {
+        caretColor: s.cursor,
+      },
+      '.cm-cursor, .cm-dropCursor': {
+        borderLeftColor: s.cursor,
+      },
+      '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection':
+        {
+          backgroundColor: s.selection,
+        },
+      '.cm-gutters': {
+        backgroundColor: hasBackdrop
+          ? theme.isDark
+            ? 'rgba(0, 0, 0, 0.22)'
+            : 'rgba(255, 255, 255, 0.25)'
+          : s.gutterBg,
+        color: s.gutterText,
+        borderRight: `1px solid ${theme.colors.border}`,
+      },
+      '.cm-activeLine': {
+        backgroundColor: s.activeLine,
+      },
+      '.cm-activeLineGutter': {
+        backgroundColor: s.activeLine,
+        color: theme.colors.textPrimary,
+      },
+      '.cm-panels': {
+        backgroundColor: theme.colors.bgSurface,
+        color: theme.colors.textPrimary,
+      },
+      '.cm-panels.cm-panels-top': {
+        borderBottom: `1px solid ${theme.colors.border}`,
+      },
+      '.cm-panels.cm-panels-bottom': {
+        borderTop: `1px solid ${theme.colors.border}`,
+      },
+    },
+    { dark: theme.isDark },
+  );
+
+  const highlightStyle = HighlightStyle.define([
+    { tag: [tags.keyword, tags.controlKeyword, tags.moduleKeyword, tags.definitionKeyword], color: s.keyword },
+    { tag: [tags.string, tags.special(tags.string), tags.character], color: s.string },
+    { tag: [tags.number, tags.integer, tags.float, tags.bool, tags.null], color: s.number },
+    { tag: [tags.comment, tags.lineComment, tags.blockComment, tags.docComment], color: s.comment, fontStyle: 'italic' },
+    { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: s.function },
+    { tag: [tags.typeName, tags.className, tags.namespace, tags.macroName], color: s.type },
+    { tag: [tags.operator, tags.punctuation], color: s.operator },
+    { tag: [tags.variableName, tags.propertyName, tags.attributeName], color: s.variable },
+  ]);
+
+  return [editorTheme, syntaxHighlighting(highlightStyle), glassOverlay];
 }
 
 function languageExtension(lang: string): Extension {
@@ -53,7 +136,8 @@ export const CodeMirrorPane = forwardRef<CodeMirrorHandle, CodeMirrorPaneProps>(
       initialCode,
       initialCursorOffset,
       language,
-      isDark,
+      theme,
+      hasBackdrop,
       editorSettings,
       shortcuts,
       shadowRoot,
@@ -164,7 +248,7 @@ export const CodeMirrorPane = forwardRef<CodeMirrorHandle, CodeMirrorPaneProps>(
         extensions: [
           history(),
           langComp.current.of(languageExtension(language)),
-          themeComp.current.of(isDark ? oneDark : []),
+          themeComp.current.of(buildCodeMirrorTheme(theme, hasBackdrop)),
           optsComp.current.of(buildOptionsExtension(editorSettings)),
           keysComp.current.of(buildKeymapExtension(shortcuts)),
           EditorView.updateListener.of((update) => {
@@ -198,9 +282,9 @@ export const CodeMirrorPane = forwardRef<CodeMirrorHandle, CodeMirrorPaneProps>(
 
     useEffect(() => {
       viewRef.current?.dispatch({
-        effects: themeComp.current.reconfigure(isDark ? oneDark : []),
+        effects: themeComp.current.reconfigure(buildCodeMirrorTheme(theme, hasBackdrop)),
       });
-    }, [isDark]);
+    }, [theme, hasBackdrop]);
 
     useEffect(() => {
       viewRef.current?.dispatch({

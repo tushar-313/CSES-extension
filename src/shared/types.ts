@@ -15,9 +15,20 @@ export interface FeatureToggles {
   focusMode: boolean;
 }
 
+export type ThemeId =
+  | 'sync'
+  | 'dark'
+  | 'light'
+  | 'web-crawler'
+  | 'sakura-night'
+  | 'anime-cyber'
+  | 'vintage-paper';
+
 export interface EditorSettings {
   defaultLanguage: string;
-  theme: 'sync' | 'dark' | 'light';
+  theme: ThemeId;
+  panelOpacity: number;
+  themeAnimations: boolean;
   fontFamily: string;
   fontSizePx: number;
   lineHeight: number;

@@ -57,14 +57,14 @@ async function injectProblemNavigationBar(taskId: number): Promise<void> {
     const catBadge = document.createElement('span');
     catBadge.textContent = cat.name;
     catBadge.style.cssText =
-      'background:#1f6feb22;color:#58a6ff;border:1px solid #1f6feb55;padding:2px 10px;border-radius:9999px;';
+      'background:var(--cses-bg-muted, #1f6feb22);color:var(--cses-link-hover, #58a6ff);border:1px solid var(--cses-border-subtle, #1f6feb55);padding:2px 10px;border-radius:9999px;';
     meta.appendChild(catBadge);
   }
 
   const rateBadge = document.createElement('span');
   rateBadge.textContent = `Acceptance: ${accRate}%`;
   rateBadge.style.cssText =
-    'background:#23863622;color:#3fb950;border:1px solid #23863655;padding:2px 10px;border-radius:9999px;';
+    'background:var(--cses-success-bg, #23863622);color:var(--cses-success, #3fb950);border:1px solid var(--cses-border-subtle, #23863655);padding:2px 10px;border-radius:9999px;';
   meta.appendChild(rateBadge);
 
   const navBtns = document.createElement('div');
@@ -121,7 +121,7 @@ async function init(): Promise<void> {
   }
 
   if (prefs.features.leetcodeUi) {
-    injectLeetCodeTheme();
+    injectLeetCodeTheme(prefs.editor);
   }
 
   const path = window.location.pathname;
