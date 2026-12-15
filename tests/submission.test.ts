@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   extensionForLanguage,
   parseSubmitFormHtml,
   parseVerdictFromResultHtml,
+  submitSolutionWithAutoLogin,
 } from '../src/content/submission/SubmissionBridge';
 
 describe('SubmissionBridge parsers', () => {
@@ -59,5 +60,86 @@ describe('SubmissionBridge parsers', () => {
     expect(extensionForLanguage('C++20')).toBe('solution.cpp');
     expect(extensionForLanguage('Python3')).toBe('solution.py');
     expect(extensionForLanguage('Java')).toBe('Main.java');
+  });
+
+  it('auto-authenticates and retries once when submission fails with sessionExpired', async () => {
+    const submitFn = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        sessionExpired: true,
+        verdict: 'UNKNOWN',
+        fallbackUrl: '/problemset/submit/1068/',
+        message: 'CSES session not active.',
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        submissionId: '999',
+        resultUrl: 'https://cses.fi/problemset/result/999/',
+        verdict: 'ACCEPTED',
+        fallbackUrl: '/problemset/submit/1068/',
+        message: 'Verdict: ACCEPTED',
+      });
+    const autoLoginFn = vi.fn().mockResolvedValue({ ok: true, username: 'tourist' });
+
+    const outcome = await submitSolutionWithAutoLogin(1068, 'C++20', 'int main(){}', {
+      submitFn,
+      autoLoginFn,
+    });
+
+    expect(outcome.ok).toBe(true);
+    expect(outcome.verdict).toBe('ACCEPTED');
+    expect(outcome.autoLoginRetried).toBe(true);
+    expect(autoLoginFn).toHaveBeenCalledTimes(1);
+    expect(submitFn).toHaveBeenCalledTimes(2);
+  });
+
+  it('never loops if retried submission still reports sessionExpired', async () => {
+    const expiredOutcome = {
+      ok: false,
+      sessionExpired: true,
+      verdict: 'UNKNOWN' as const,
+      fallbackUrl: '/problemset/submit/1068/',
+      message: 'CSES session not active.',
+    };
+    const submitFn = vi.fn().mockResolvedValue(expiredOutcome);
+    const autoLoginFn = vi.fn().mockResolvedValue({ ok: true, username: 'tourist' });
+
+    const outcome = await submitSolutionWithAutoLogin(1068, 'C++20', 'int main(){}', {
+      submitFn,
+      autoLoginFn,
+    });
+
+    expect(outcome.ok).toBe(false);
+    expect(outcome.sessionExpired).toBe(true);
+    expect(outcome.autoLoginRetried).toBe(true);
+    expect(autoLoginFn).toHaveBeenCalledTimes(1);
+    expect(submitFn).toHaveBeenCalledTimes(2);
+  });
+
+  it('surfaces auto-login error without losing sessionExpired context', async () => {
+    const submitFn = vi.fn().mockResolvedValue({
+      ok: false,
+      sessionExpired: true,
+      verdict: 'UNKNOWN',
+      fallbackUrl: '/problemset/submit/1068/',
+      message: 'CSES session not active.',
+    });
+    const autoLoginFn = vi.fn().mockResolvedValue({
+      ok: false,
+      errorCode: 'captcha_required',
+      error: 'CSES requires CAPTCHA verification.',
+    });
+
+    const outcome = await submitSolutionWithAutoLogin(1068, 'C++20', 'int main(){}', {
+      submitFn,
+      autoLoginFn,
+    });
+
+    expect(outcome.ok).toBe(false);
+    expect(outcome.sessionExpired).toBe(true);
+    expect(outcome.autoLoginErrorCode).toBe('captcha_required');
+    expect(outcome.message).toContain('CAPTCHA verification');
+    expect(submitFn).toHaveBeenCalledTimes(1);
   });
 });

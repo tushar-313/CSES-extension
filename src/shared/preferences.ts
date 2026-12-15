@@ -120,5 +120,19 @@ export async function savePreferences(prefs: Preferences): Promise<Preferences> 
   if (typeof chrome !== 'undefined' && chrome.storage?.sync) {
     await chrome.storage.sync.set({ [PREFERENCES_STORAGE_KEY]: clean });
   }
+  if (typeof chrome !== 'undefined' && chrome.tabs?.query) {
+    try {
+      const tabs = await chrome.tabs.query({});
+      for (const tab of tabs) {
+        if (typeof tab.id === 'number') {
+          chrome.tabs
+            .sendMessage(tab.id, { type: 'CSES_PREFS_UPDATED', payload: clean })
+            .catch(() => {});
+        }
+      }
+    } catch {
+      // ignore tab broadcast errors
+    }
+  }
   return clean;
 }

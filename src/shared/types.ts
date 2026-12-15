@@ -196,6 +196,64 @@ export interface RunCodeResult {
   error?: string;
 }
 
+export type AutoLoginErrorCode =
+  | 'disabled'
+  | 'no_credentials'
+  | 'decrypt_failed'
+  | 'invalid_credentials'
+  | 'captcha_required'
+  | 'csrf_missing'
+  | 'rate_limited'
+  | 'network_error'
+  | 'retry_limit_reached'
+  | 'unsafe_target'
+  | 'unknown';
+
+export type AutoLoginReason = 'page_load' | 'submit_retry' | 'manual_test';
+
+export interface AutoLoginConfig {
+  enabled: boolean;
+  updatedAt: number;
+}
+
+export interface EncryptedCredentialsRecord {
+  version: 1;
+  iv: string;
+  ciphertext: string;
+  updatedAt: number;
+}
+
+export interface CsesCredentials {
+  username: string;
+  password: string;
+}
+
+export interface AutoLoginRuntimeState {
+  consecutiveFailures: number;
+  lastAttemptAt: number;
+  lastSuccessAt: number | null;
+  haltedReason: AutoLoginErrorCode | null;
+  lastError: string | null;
+  lastErrorCode: AutoLoginErrorCode | null;
+}
+
+export interface AutoLoginResult {
+  ok: boolean;
+  skipped?: boolean;
+  halted?: boolean;
+  alreadyAuthenticated?: boolean;
+  username?: string | null;
+  profileUrl?: string | null;
+  error?: string;
+  errorCode?: AutoLoginErrorCode;
+}
+
+export interface AutoLoginStatusSnapshot {
+  enabled: boolean;
+  hasCredentials: boolean;
+  runtime: AutoLoginRuntimeState;
+}
+
 export type RuntimeMessage =
   | { type: 'GET_PREFERENCES' }
   | { type: 'SET_PREFERENCES'; payload: Preferences }
@@ -207,4 +265,8 @@ export type RuntimeMessage =
   | { type: 'GET_AUTH_STATE' }
   | { type: 'RUN_CODE'; payload: RunCodeRequest }
   | { type: 'OPEN_DASHBOARD' }
-  | { type: 'OPEN_OPTIONS' };
+  | { type: 'OPEN_OPTIONS' }
+  | { type: 'AUTO_LOGIN'; reason?: AutoLoginReason }
+  | { type: 'GET_AUTO_LOGIN_STATUS' }
+  | { type: 'AUTH_SESSION_OBSERVED'; payload: AuthState }
+  | { type: 'RESET_AUTO_LOGIN_STATE' };

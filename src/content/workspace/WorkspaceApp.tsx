@@ -27,6 +27,7 @@ import { ThemeSceneLayer } from '../../shared/ThemeSceneLayer';
 import { getCsesDarkState, getThemeInlineStyle, hasVisualBackdrop, resolveTheme } from '../../shared/themes';
 import { BUILTIN_DEFAULT_TEMPLATES, resolveTemplateCursor } from '../../shared/templateUtils';
 import type {
+  AutoLoginResult,
   CodeDraft,
   Preferences,
   RunCodeResult,
@@ -35,7 +36,7 @@ import type {
 import {
   fetchSubmitForm,
   getFallbackLanguages,
-  submitSolutionToCses,
+  submitSolutionWithAutoLogin,
   type SubmitOutcome,
 } from '../submission/SubmissionBridge';
 import { CodeMirrorPane, type CodeMirrorHandle } from './CodeMirrorPane';
@@ -106,7 +107,9 @@ export function WorkspaceApp({
   const [activeCaseIdx, setActiveCaseIdx] = useState<number>(0);
 
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [submitStatusText, setSubmitStatusText] = useState<string>('Submitting to CSES...');
   const [submitOutcome, setSubmitOutcome] = useState<SubmitOutcome | null>(null);
+  const [autoLoginBanner, setAutoLoginBanner] = useState<string | null>(null);
   const [confirmSubmitOpen, setConfirmSubmitOpen] = useState<boolean>(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState<boolean>(false);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
@@ -144,6 +147,25 @@ export function WorkspaceApp({
   }, []);
 
   useEffect(() => {
+    const onAuthUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<AutoLoginResult>).detail;
+      if (!detail) return;
+      if (detail.ok) {
+        setAutoLoginBanner(null);
+        fetchSubmitForm(problemId).then((res) => {
+          if (res.form?.languages?.length) {
+            setLanguages(res.form.languages);
+          }
+        });
+      } else if (!detail.skipped && detail.error) {
+        setAutoLoginBanner(detail.error);
+      }
+    };
+    window.addEventListener('cses-enh-auth-updated', onAuthUpdated);
+    return () => window.removeEventListener('cses-enh-auth-updated', onAuthUpdated);
+  }, [problemId]);
+
+  useEffect(() => {
     const onStorageChange = (
       changes: Record<string, chrome.storage.StorageChange>,
       area: string,
@@ -159,7 +181,22 @@ export function WorkspaceApp({
       }
     };
     chrome.storage?.onChanged?.addListener(onStorageChange);
-    return () => chrome.storage?.onChanged?.removeListener(onStorageChange);
+    const onRuntimeMessage = (
+      message: { type?: string; payload?: unknown },
+      sender: chrome.runtime.MessageSender,
+    ) => {
+      if (sender.id !== chrome.runtime.id) return;
+      if (message?.type === 'CSES_PREFS_UPDATED' && message.payload) {
+        const next = sanitizePreferences(message.payload);
+        setPrefs(next);
+        onSplitRatioChange(next.workspace.splitRatio);
+      }
+    };
+    chrome.runtime?.onMessage?.addListener(onRuntimeMessage);
+    return () => {
+      chrome.storage?.onChanged?.removeListener(onStorageChange);
+      chrome.runtime?.onMessage?.removeListener(onRuntimeMessage);
+    };
   }, [onSplitRatioChange]);
 
   useEffect(() => {
@@ -316,12 +353,20 @@ export function WorkspaceApp({
 
     await saveDraft(problemId, selectedLang, code, true);
     setSubmitting(true);
+    setSubmitStatusText('Submitting to CSES...');
     setDrawerOpen(true);
     setDrawerTab('verdict');
 
-    const outcome = await submitSolutionToCses(problemId, selectedLang, code);
+    const outcome = await submitSolutionWithAutoLogin(problemId, selectedLang, code, {
+      onStatus: (msg) => setSubmitStatusText(msg),
+    });
     if (!outcome.ok) {
       navigator.clipboard.writeText(code).catch(() => {});
+      if (outcome.autoLoginError) {
+        setAutoLoginBanner(outcome.autoLoginError);
+      }
+    } else {
+      setAutoLoginBanner(null);
     }
     setSubmitOutcome(outcome);
     setSubmitting(false);
@@ -431,6 +476,31 @@ export function WorkspaceApp({
         />
       )}
       <div className={`relative z-10 flex min-h-0 flex-1 flex-col ${ui.cardShell}`}>
+      {autoLoginBanner && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--cses-danger)] bg-[var(--cses-danger-bg)] px-3 py-1.5 text-[11px] text-[var(--cses-danger)]">
+          <span>Auto-login failed: {autoLoginBanner}</span>
+          <div className="flex items-center gap-2.5">
+            <a href="/login" className="underline">
+              Sign in manually
+            </a>
+            <button
+              type="button"
+              onClick={() => chrome.runtime?.sendMessage?.({ type: 'OPEN_OPTIONS' })}
+              className="underline"
+            >
+              Settings
+            </button>
+            <button
+              type="button"
+              onClick={() => setAutoLoginBanner(null)}
+              aria-label="Dismiss auto-login error"
+              className="opacity-80 hover:opacity-100"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      )}
       {prefs.workspace.showToolbar && (
         <div className={`flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 text-xs ${ui.bar}`}>
           <div className="flex items-center gap-1.5">
@@ -828,7 +898,7 @@ export function WorkspaceApp({
 
             {drawerTab === 'verdict' && (
               <div>
-                {submitting && <div className="text-[var(--cses-warning)]">Submitting to CSES...</div>}
+                {submitting && <div className="text-[var(--cses-warning)]">{submitStatusText}</div>}
                 {!submitting && submitOutcome && (
                   <div className="space-y-1.5">
                     <div
@@ -842,7 +912,7 @@ export function WorkspaceApp({
                     >
                       {submitOutcome.message}
                     </div>
-                    <div className="flex gap-3">
+                    <div className="flex flex-wrap gap-3">
                       {submitOutcome.resultUrl && (
                         <a
                           href={submitOutcome.resultUrl}
@@ -860,9 +930,18 @@ export function WorkspaceApp({
                         </a>
                       )}
                       {submitOutcome.sessionExpired && (
-                        <a href="/login" className="inline-block text-[var(--cses-link-hover)] underline">
-                          Go to CSES Login
-                        </a>
+                        <>
+                          <a href="/login" className="inline-block text-[var(--cses-link-hover)] underline">
+                            Go to CSES Login
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => chrome.runtime?.sendMessage?.({ type: 'OPEN_OPTIONS' })}
+                            className="inline-block text-[var(--cses-link-hover)] underline"
+                          >
+                            Auto-Login Settings
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>

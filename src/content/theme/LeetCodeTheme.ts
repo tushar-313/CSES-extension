@@ -296,9 +296,25 @@ export function injectLeetCodeTheme(initialEditor: EditorSettings): () => void {
   };
   chrome.storage?.onChanged?.addListener(onStorageChange);
 
+  const onRuntimeMessage = (
+    message: { type?: string; payload?: unknown },
+    sender: chrome.runtime.MessageSender,
+  ) => {
+    if (sender.id !== chrome.runtime.id) return;
+    if (message?.type === 'CSES_PREFS_UPDATED' && message.payload) {
+      const next = sanitizePreferences(message.payload);
+      activeThemeId = next.editor.theme;
+      panelOpacity = next.editor.panelOpacity;
+      animations = next.editor.themeAnimations;
+      apply();
+    }
+  };
+  chrome.runtime?.onMessage?.addListener(onRuntimeMessage);
+
   return () => {
     document.removeEventListener('theme-changed', apply);
     chrome.storage?.onChanged?.removeListener(onStorageChange);
+    chrome.runtime?.onMessage?.removeListener(onRuntimeMessage);
     document.getElementById(THEME_STYLE_ID)?.remove();
     document.getElementById(BG_LAYER_ID)?.remove();
   };

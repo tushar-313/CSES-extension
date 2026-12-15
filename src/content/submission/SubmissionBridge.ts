@@ -1,4 +1,9 @@
-import type { SubmissionVerdict } from '../../shared/types';
+import type {
+  AutoLoginErrorCode,
+  AutoLoginReason,
+  AutoLoginResult,
+  SubmissionVerdict,
+} from '../../shared/types';
 
 export interface DiscoveredSubmitForm {
   action: string;
@@ -16,6 +21,9 @@ export interface DiscoveredSubmitForm {
 export interface SubmitOutcome {
   ok: boolean;
   sessionExpired?: boolean;
+  autoLoginRetried?: boolean;
+  autoLoginError?: string;
+  autoLoginErrorCode?: AutoLoginErrorCode;
   submissionId?: string;
   verdict: SubmissionVerdict;
   resultUrl?: string;
@@ -270,4 +278,82 @@ export async function submitSolutionToCses(
       message: `Submission request failed: ${String(err)}`,
     };
   }
+}
+
+export async function requestAutoLogin(
+  reason: AutoLoginReason = 'page_load',
+): Promise<AutoLoginResult> {
+  if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
+    return { ok: false, skipped: true, errorCode: 'disabled' };
+  }
+  try {
+    const resp = (await chrome.runtime.sendMessage({
+      type: 'AUTO_LOGIN',
+      reason,
+    })) as { ok?: boolean; data?: AutoLoginResult; error?: string } | undefined;
+    if (resp?.ok && resp.data) {
+      return resp.data;
+    }
+    return {
+      ok: false,
+      errorCode: 'unknown',
+      error: resp?.error || 'Auto-login request failed.',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      errorCode: 'unknown',
+      error: `Auto-login communication error: ${String(err)}`,
+    };
+  }
+}
+
+export async function submitSolutionWithAutoLogin(
+  problemId: number,
+  selectedLanguage: string,
+  code: string,
+  options?: {
+    submitFn?: typeof submitSolutionToCses;
+    autoLoginFn?: (reason: AutoLoginReason) => Promise<AutoLoginResult>;
+    onStatus?: (message: string) => void;
+  },
+): Promise<SubmitOutcome> {
+  const submitFn = options?.submitFn ?? submitSolutionToCses;
+  const autoLoginFn = options?.autoLoginFn ?? requestAutoLogin;
+
+  const firstAttempt = await submitFn(problemId, selectedLanguage, code);
+  if (firstAttempt.ok || !firstAttempt.sessionExpired) {
+    return firstAttempt;
+  }
+
+  options?.onStatus?.('CSES session expired. Re-authenticating in background...');
+  const loginRes = await autoLoginFn('submit_retry');
+
+  if (loginRes.ok) {
+    options?.onStatus?.('Session restored. Retrying submission...');
+    const retried = await submitFn(problemId, selectedLanguage, code);
+    if (!retried.ok && retried.sessionExpired) {
+      return {
+        ...retried,
+        autoLoginRetried: true,
+        message:
+          'Auto-login succeeded, but CSES still reported an expired session. Please sign in manually on cses.fi and retry.',
+      };
+    }
+    return {
+      ...retried,
+      autoLoginRetried: true,
+    };
+  }
+
+  if (loginRes.skipped) {
+    return firstAttempt;
+  }
+
+  return {
+    ...firstAttempt,
+    autoLoginError: loginRes.error,
+    autoLoginErrorCode: loginRes.errorCode,
+    message: `Session expired. Auto-login failed: ${loginRes.error ?? 'Unknown error.'}`,
+  };
 }

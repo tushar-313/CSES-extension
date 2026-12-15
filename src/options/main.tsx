@@ -1,6 +1,17 @@
-import { StrictMode, useState, type ChangeEvent } from 'react';
+import { StrictMode, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../styles/extension.css';
+import {
+  clearSavedCredentials,
+  DEFAULT_AUTO_LOGIN_STATE,
+  getSavedUsernameHint,
+  hasSavedCredentials,
+  loadAutoLoginConfig,
+  loadAutoLoginState,
+  resetAutoLoginState,
+  saveAutoLoginConfig,
+  saveEncryptedCredentials,
+} from '../shared/credentials';
 import {
   clearAllIdbData,
   getAllDrafts,
@@ -18,7 +29,13 @@ import { loadBookmarksMap, saveBookmark } from '../shared/storage';
 import { ThemeSceneLayer } from '../shared/ThemeSceneLayer';
 import { THEME_PRESETS, hasVisualBackdrop } from '../shared/themes';
 import { useExtensionTheme } from '../shared/useExtensionTheme';
-import type { FeatureToggles, Preferences, ThemeId } from '../shared/types';
+import type {
+  AutoLoginResult,
+  AutoLoginRuntimeState,
+  FeatureToggles,
+  Preferences,
+  ThemeId,
+} from '../shared/types';
 
 const FEATURE_LABELS: Array<{ key: keyof FeatureToggles; label: string; desc: string }> = [
   { key: 'leetcodeUi', label: 'LeetCode-Style UI', desc: 'Modern dark IDE surfaces, badges, Prev/Next navigation, and problem cards.' },
@@ -40,6 +57,142 @@ const FEATURE_LABELS: Array<{ key: keyof FeatureToggles; label: string; desc: st
 function OptionsApp() {
   const { prefs, setPrefs, theme, customWallpaper } = useExtensionTheme();
   const [status, setStatus] = useState('');
+  const [autoLoginEnabled, setAutoLoginEnabled] = useState(false);
+  const [hasCreds, setHasCreds] = useState(false);
+  const [savedUsername, setSavedUsername] = useState<string | null>(null);
+  const [autoLoginRuntime, setAutoLoginRuntime] =
+    useState<AutoLoginRuntimeState>(DEFAULT_AUTO_LOGIN_STATE);
+  const [credUsername, setCredUsername] = useState('');
+  const [credPassword, setCredPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [autoLoginBusy, setAutoLoginBusy] = useState(false);
+  const [autoLoginNotice, setAutoLoginNotice] = useState<{
+    kind: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const [cfg, credsPresent, hint, runtime] = await Promise.all([
+        loadAutoLoginConfig(),
+        hasSavedCredentials(),
+        getSavedUsernameHint(),
+        loadAutoLoginState(),
+      ]);
+      if (!active) return;
+      setAutoLoginEnabled(cfg.enabled);
+      setHasCreds(credsPresent);
+      setSavedUsername(hint);
+      setAutoLoginRuntime(runtime);
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleToggleAutoLogin = async () => {
+    const nextEnabled = !autoLoginEnabled;
+    await saveAutoLoginConfig(nextEnabled);
+    setAutoLoginEnabled(nextEnabled);
+    setAutoLoginNotice({
+      kind: 'success',
+      text: nextEnabled
+        ? hasCreds
+          ? 'Auto-Login enabled.'
+          : 'Auto-Login enabled. Enter and save your CSES credentials below.'
+        : 'Auto-Login disabled.',
+    });
+  };
+
+  const handleSaveCredentials = async (e: FormEvent) => {
+    e.preventDefault();
+    const user = credUsername.trim();
+    if (!user || !credPassword) {
+      setAutoLoginNotice({
+        kind: 'error',
+        text: 'Please enter both your CSES username and password.',
+      });
+      return;
+    }
+    setAutoLoginBusy(true);
+    try {
+      await saveEncryptedCredentials(user, credPassword);
+      setCredUsername('');
+      setCredPassword('');
+      setHasCreds(true);
+      setSavedUsername(user);
+      setAutoLoginRuntime(await loadAutoLoginState());
+      setAutoLoginNotice({
+        kind: 'success',
+        text: autoLoginEnabled
+          ? `Credentials encrypted and saved locally for "${user}".`
+          : `Credentials encrypted and saved locally for "${user}". Enable Auto-Login above to activate.`,
+      });
+    } catch (err) {
+      setAutoLoginNotice({
+        kind: 'error',
+        text: `Failed to encrypt/save credentials: ${String(err)}`,
+      });
+    } finally {
+      setAutoLoginBusy(false);
+    }
+  };
+
+  const handleClearCredentials = async () => {
+    setAutoLoginBusy(true);
+    try {
+      await clearSavedCredentials();
+      setCredUsername('');
+      setCredPassword('');
+      setHasCreds(false);
+      setSavedUsername(null);
+      setAutoLoginRuntime(await loadAutoLoginState());
+      setAutoLoginNotice({
+        kind: 'success',
+        text: 'Saved credentials and encryption key cleared.',
+      });
+    } finally {
+      setAutoLoginBusy(false);
+    }
+  };
+
+  const handleTestAutoLogin = async () => {
+    setAutoLoginBusy(true);
+    setAutoLoginNotice(null);
+    try {
+      const resp = (await chrome.runtime.sendMessage({
+        type: 'AUTO_LOGIN',
+        reason: 'manual_test',
+      })) as { ok?: boolean; data?: AutoLoginResult; error?: string } | undefined;
+      setAutoLoginRuntime(await loadAutoLoginState());
+      const res = resp?.data;
+      if (res?.ok) {
+        setAutoLoginNotice({
+          kind: 'success',
+          text: `Login verified${res.username ? ` as "${res.username}"` : ''}.`,
+        });
+      } else {
+        setAutoLoginNotice({
+          kind: 'error',
+          text: res?.error || resp?.error || 'Auto-login test failed.',
+        });
+      }
+    } catch (err) {
+      setAutoLoginNotice({
+        kind: 'error',
+        text: `Could not reach extension background worker: ${String(err)}`,
+      });
+    } finally {
+      setAutoLoginBusy(false);
+    }
+  };
+
+  const handleResetAutoLoginError = async () => {
+    const next = await resetAutoLoginState();
+    setAutoLoginRuntime(next);
+    setAutoLoginNotice({ kind: 'success', text: 'Retry counter and error state reset.' });
+  };
   const backdropActive = hasVisualBackdrop(theme, customWallpaper);
   const cardCls = backdropActive
     ? 'border-[var(--cses-border)] bg-[var(--cses-bg-surface-glass)] backdrop-blur-md'
@@ -199,6 +352,149 @@ function OptionsApp() {
             );
           })}
         </div>
+      </section>
+
+      <section className={`mb-8 rounded-lg border p-4 ${cardCls}`}>
+        <div className="mb-3 flex items-start justify-between gap-4">
+          <div>
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--cses-text-muted)]">
+              Auto-Login (Opt-In)
+            </h2>
+            <p className="mt-1 text-xs text-[var(--cses-text-muted)]">
+              Disabled by default. Re-authenticates in the background on session expiry without leaving your workspace.
+              Credentials are encrypted locally with Web Crypto (AES-256-GCM) and stored only in{' '}
+              <code>chrome.storage.local</code> — never synced or sent anywhere except{' '}
+              <code>https://cses.fi/login</code>.
+            </p>
+          </div>
+          <label className="flex shrink-0 cursor-pointer items-center gap-2 rounded border border-[var(--cses-border)] bg-[var(--cses-bg-page)] px-3 py-1.5 text-xs font-medium">
+            <input
+              type="checkbox"
+              checked={autoLoginEnabled}
+              onChange={handleToggleAutoLogin}
+            />
+            <span>{autoLoginEnabled ? 'Enabled' : 'Disabled'}</span>
+          </label>
+        </div>
+
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--cses-border)] bg-[var(--cses-bg-page)] px-3 py-2 text-xs">
+          <span>
+            Credential status:{' '}
+            {hasCreds ? (
+              <strong className="text-[var(--cses-success)]">
+                Encrypted locally{savedUsername ? ` for "${savedUsername}"` : ''}
+              </strong>
+            ) : (
+              <span className="text-[var(--cses-text-muted)]">No credentials saved</span>
+            )}
+          </span>
+          {autoLoginRuntime.lastSuccessAt && (
+            <span className="text-[11px] text-[var(--cses-text-muted)]">
+              Last login: {new Date(autoLoginRuntime.lastSuccessAt).toLocaleString()}
+            </span>
+          )}
+        </div>
+
+        {autoLoginRuntime.lastError && (
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--cses-danger)] bg-[var(--cses-danger-bg)] px-3 py-2 text-xs text-[var(--cses-danger)]">
+            <span>
+              <strong>Auto-Login paused:</strong> {autoLoginRuntime.lastError}
+            </span>
+            <button
+              type="button"
+              onClick={handleResetAutoLoginError}
+              className="underline hover:opacity-80"
+            >
+              Reset Error State
+            </button>
+          </div>
+        )}
+
+        {autoLoginNotice && (
+          <div
+            className={`mb-3 rounded border px-3 py-2 text-xs ${
+              autoLoginNotice.kind === 'error'
+                ? 'border-[var(--cses-danger)] bg-[var(--cses-danger-bg)] text-[var(--cses-danger)]'
+                : 'border-[var(--cses-success)] bg-[var(--cses-success-bg)] text-[var(--cses-success)]'
+            }`}
+          >
+            {autoLoginNotice.text}
+          </div>
+        )}
+
+        <form onSubmit={handleSaveCredentials} className="space-y-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="cses-autologin-nick"
+                className="mb-1 block text-xs font-medium text-[var(--cses-text-heading)]"
+              >
+                CSES Username
+              </label>
+              <input
+                id="cses-autologin-nick"
+                type="text"
+                autoComplete="off"
+                value={credUsername}
+                onChange={(e) => setCredUsername(e.target.value)}
+                placeholder={savedUsername ? `Saved: ${savedUsername}` : 'Enter CSES username'}
+                className="w-full rounded border border-[var(--cses-border)] bg-[var(--cses-bg-page)] px-3 py-1.5 text-xs text-[var(--cses-text-primary)] outline-none focus:border-[var(--cses-accent)]"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="cses-autologin-pass"
+                className="mb-1 block text-xs font-medium text-[var(--cses-text-heading)]"
+              >
+                CSES Password
+              </label>
+              <div className="flex items-center gap-1.5">
+                <input
+                  id="cses-autologin-pass"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="off"
+                  value={credPassword}
+                  onChange={(e) => setCredPassword(e.target.value)}
+                  placeholder={hasCreds ? '•••••••• (enter to update)' : 'Enter CSES password'}
+                  className="w-full rounded border border-[var(--cses-border)] bg-[var(--cses-bg-page)] px-3 py-1.5 text-xs text-[var(--cses-text-primary)] outline-none focus:border-[var(--cses-accent)]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((s) => !s)}
+                  className="shrink-0 rounded border border-[var(--cses-border)] bg-[var(--cses-bg-page)] px-2.5 py-1.5 text-xs hover:bg-[var(--cses-bg-hover)]"
+                >
+                  {showPassword ? 'Hide' : 'Show'}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 text-xs">
+            <button
+              type="submit"
+              disabled={autoLoginBusy || !credUsername.trim() || !credPassword}
+              className="rounded bg-[var(--cses-accent)] px-3 py-2 font-medium text-[var(--cses-accent-text)] hover:opacity-90 disabled:opacity-50"
+            >
+              {hasCreds ? 'Update Credentials' : 'Save Credentials'}
+            </button>
+            <button
+              type="button"
+              disabled={autoLoginBusy || !hasCreds}
+              onClick={handleTestAutoLogin}
+              className="rounded bg-[var(--cses-bg-muted)] px-3 py-2 font-medium hover:bg-[var(--cses-bg-hover)] disabled:opacity-50"
+            >
+              {autoLoginBusy ? 'Working...' : 'Test Login'}
+            </button>
+            <button
+              type="button"
+              disabled={autoLoginBusy || (!hasCreds && !autoLoginRuntime.lastError)}
+              onClick={handleClearCredentials}
+              className="rounded bg-[var(--cses-danger)] px-3 py-2 font-medium text-white hover:opacity-90 disabled:opacity-50"
+            >
+              Clear Credentials
+            </button>
+          </div>
+        </form>
       </section>
 
       <section className="mb-8 space-y-2">
