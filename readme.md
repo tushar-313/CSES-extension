@@ -56,7 +56,7 @@ No coding tools required.
 Requires [Node.js](https://nodejs.org/) (v18+) and `npm`.
 
 ```bash
-git clone https://github.com
+git clone https://github.com/tushar-313/CSES-extension
 cd CSES-extension
 npm install
 npm run build
